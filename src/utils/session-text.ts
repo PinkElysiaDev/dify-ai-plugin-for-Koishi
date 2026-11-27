@@ -28,21 +28,25 @@ export function extractText(session: Session): string {
   return parseTextSafe(session.content)
 }
 
-/** 消息中的图片元素在文本形态里的占位符（图片无 URL 时的兜底形态） */
-export const IMAGE_PLACEHOLDER = '[图片]'
+/** 消息中的图片元素在文本形态里的兜底标签（图片无 URL 时） */
+export const IMAGE_FALLBACK_TAG = '<img/>'
 
-/** 图片占位符带 URL 摘要：同 URL 同标识，query 里的占位符与上传文件可全局对应 */
-export function imagePlaceholder(url?: string): string {
-  if (!url) return IMAGE_PLACEHOLDER
-  return `[image:${createHash('sha1').update(url).digest('hex').slice(0, IMAGE_HASH_LENGTH)}]`
+/** 属性值转义（satori 属性序列化同款：正文三字符再加引号） */
+export const escapeAttr = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** 图片元素的标签形态：src 为 URL 摘要，同 URL 同标识，query 里的标签与上传文件可全局对应 */
+export function imageTag(url?: string): string {
+  if (!url) return IMAGE_FALLBACK_TAG
+  return `<img src="${createHash('sha1').update(url).digest('hex').slice(0, IMAGE_HASH_LENGTH)}"/>`
 }
 
-/** 给被丢弃图片的占位符追加已丢弃注记：按 URL 摘要全局定位，无需与元素顺序对齐 */
+/** 给被丢弃图片的标签追加 dropped 注记：按 URL 摘要全局定位，无需与元素顺序对齐 */
 export function annotateDroppedPlaceholders(text: string, droppedUrls: string[]): string {
   let result = text
   for (const url of droppedUrls) {
-    const placeholder = imagePlaceholder(url)
-    result = result.split(placeholder).join(`${placeholder}（已丢弃）`)
+    const tag = imageTag(url)
+    result = result.split(tag).join(tag.replace('/>', ' dropped/>'))
   }
   return result
 }
@@ -73,8 +77,8 @@ function elementsOf(session: Session): h[] {
 }
 
 /**
- * 消息原貌文本：text 元素按序拼接，@ 元素渲染为 @名字（缺名字用 ID），
- * img/image 元素渲染为 [image:URL摘要]——统一格式行（query/池/历史）用默认形态，
+ * 消息原貌文本（satori 标签形态）：text 元素转义后按序拼接，@ 元素渲染为 <at id name/>，
+ * img/image 元素渲染为 <img src/>（src 为 URL 摘要）——统一格式行（query/池/历史）用默认形态，
  * content 变量通道用 excludeBotAt 形态剔除 @bot。
  */
 export function extractTextWithPlaceholders(
@@ -85,16 +89,24 @@ export function extractTextWithPlaceholders(
   for (const element of elementsOf(session)) {
     if (element.type === 'text') {
       const text = element.attrs?.['content'] ?? ''
-      if (text) parts.push(text)
+      if (text) parts.push(h.escape(text))
     } else if (element.type === 'at') {
       if (options.excludeBotAt && element.attrs?.['id'] === session.selfId) continue
-      const name = element.attrs?.['name'] ?? element.attrs?.['id']
-      if (name) parts.push(`@${name}`)
+      const id = element.attrs?.['id']
+      const name = element.attrs?.['name']
+      const attrText =
+        id != null
+          ? `id="${escapeAttr(String(id))}"${name != null ? ` name="${escapeAttr(String(name))}"` : ''}`
+          : name != null
+            ? `name="${escapeAttr(String(name))}"`
+            : ''
+      if (attrText) parts.push(`<at ${attrText}/>`)
     } else if (isImageElement(element)) {
-      parts.push(imagePlaceholder(imageSourceOf(element) as string | undefined))
+      parts.push(imageTag(imageSourceOf(element) as string | undefined))
     }
   }
-  return parts.join(' ').replace(/\s+/g, ' ').trim()
+  // 空白规整只压行内空白，换行原样保留（msg 标签体允许多行正文）
+  return parts.join(' ').replace(/[^\S\n]+/g, ' ').trim()
 }
 
 /** 消息中图片元素的 URL 列表（按元素序，与原貌文本中 [image:摘要] 的出现序一致） */

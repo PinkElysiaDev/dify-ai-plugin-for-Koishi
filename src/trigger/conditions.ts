@@ -1,10 +1,10 @@
 import { Session } from 'koishi'
 import { MessageTriggerType, TriggerCondition, TriggerScope } from '../types'
-import { extractText, extractTextWithPlaceholders, IMAGE_HASH_LENGTH, IMAGE_PLACEHOLDER } from '../utils/session-text'
+import { extractText, extractTextWithPlaceholders, IMAGE_HASH_LENGTH } from '../utils/session-text'
 
 export interface ConditionMatched {
   type: MessageTriggerType
-  /** content 变量的剥离文本，保留 @ 与图片占位（query 由引擎按统一消息格式另行构造） */
+  /** content 变量的剥离文本，保留 @ 与图片标签（query 由引擎按统一消息格式另行构造） */
   contentText: string
 }
 
@@ -12,17 +12,14 @@ function hasAt(session: Session, id: string): boolean {
   return session.elements?.some((element) => element.type === 'at' && element.attrs?.['id'] === id) ?? false
 }
 
-/** 正则字符组转义（占位符字面量 [图片] 中的方括号） */
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/** 原貌开头的非正文前缀（@渲染 / 图片占位 / 空白）序列；占位符与 imagePlaceholder 同源 */
+/** 原貌开头的非正文前缀（@ 标签 / 图片标签 / 空白）序列；标签形态与 extractTextWithPlaceholders 同源 */
 const NON_TEXT_PREFIX = new RegExp(
-  `^(?:@\\S+|\\[image:[0-9a-f]{${IMAGE_HASH_LENGTH}}\\]|${escapeRegExp(IMAGE_PLACEHOLDER)}|\\s)*`
+  `^(?:<at[^>]*/>|<img(?: src="[0-9a-f]{${IMAGE_HASH_LENGTH}}")?/>|\\s)*`
 )
 
 /**
  * 前缀感知剥离：原貌以「非正文前缀 + 关键词」开头时剥掉关键词并保留前缀
- * （如 `[image:x] 查这张` → `[image:x] 这张`）；不匹配返回 null。
+ * （如 `<img src="a1b2c3d4"/> 查这张` → `<img src="a1b2c3d4"/> 这张`）；不匹配返回 null。
  */
 function stripPrefixKeyword(verbatim: string, keyword: string): string | null {
   const prefix = NON_TEXT_PREFIX.exec(verbatim)?.[0] ?? ''
