@@ -72,6 +72,9 @@ function resolveSource(
       return resolveSessionField(source.key, fireCtx, now)
     case 'meta':
       return resolveMetaField(source.key, fireCtx, now)
+    case 'command-args':
+      // 非指令触发没有指令参数，按空串注入（与其它会话字段同为恒有值的字符串）
+      return fireCtx.commandArgs ?? ''
     case 'constant':
       return source.value
     case 'history':
@@ -167,13 +170,6 @@ export function resolveVariables(
     if (binding.source.type === 'json') continue
     const value = resolveSource(binding.source, fireCtx, history, now)
     if (value !== undefined) inputs[binding.field] = value
-  }
-  // 指令触发的位置参数：按序覆盖单值映射的值（JSON 分支不占参数位）
-  if (fireCtx.commandArgs) {
-    const bindings = rule.variables.filter((binding) => binding.source.type !== 'json')
-    fireCtx.commandArgs.forEach((arg, index) => {
-      inputs[bindings[index].field] = arg
-    })
   }
   return inputs
 }

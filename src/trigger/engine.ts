@@ -65,6 +65,17 @@ function poolIdentityOf(channel: ChannelPool) {
 }
 
 /**
+ * 指令名之后的原文参数（保留空格、换行与引号；@机器人、昵称、指令前缀与指令名已剥除）。
+ * 与 koishi 指令建议中间件同一取法：stripped.content 仍含指令前缀，其首个空白分隔词即用户输入的指令名。
+ * 导出供冒烟测试直测。
+ */
+export function commandArgsTextOf(session: Session): string {
+  const stripped = session.stripped
+  const body = (stripped?.content ?? '').slice(stripped?.prefix?.length ?? 0)
+  return body.slice(body.split(/\s/, 1)[0].length).trim()
+}
+
+/**
  * 触发引擎：规则来自配置（normalizeConfig 已按优先级降序），
  * 配置改动由 cordis 重载插件整体生效，无需热重载接口。
  */
@@ -118,26 +129,17 @@ export class TriggerEngine {
           continue
         }
         registered.add(condition.command)
-        this.ctx.command(condition.command).action(({ session, args }) => {
-          if (session) void this.fireCommand(rule, session, args ?? [])
+        this.ctx.command(condition.command).action(({ session }) => {
+          if (session) this.fireCommand(rule, session)
         })
       }
     }
   }
 
-  /** 指令触发：位置参数按序覆盖单值变量映射，数量不符报错（本地化），无参按默认取值 */
-  private async fireCommand(rule: DifyRule, session: Session, args: string[]) {
+  /** 指令触发：指令名之后的原文作为 query、触发文本与「指令参数」变量，其余变量按来源正常取值 */
+  private fireCommand(rule: DifyRule, session: Session) {
     if (!matchScope(rule.scope, session)) return
-    if (args.length > 0) {
-      const bindings = rule.variables.filter((binding) => binding.source.type !== 'json')
-      if (args.length !== bindings.length) {
-        await session
-          .send(session.text('dify-ai.errors.command-args-mismatch', [bindings.length, args.length]))
-          .catch(() => {})
-        return
-      }
-    }
-    const argsText = args.join(' ')
+    const argsText = commandArgsTextOf(session)
     this.run({
       session,
       ...sessionIdentityOf(session),
@@ -146,7 +148,7 @@ export class TriggerEngine {
       // 无参时空串由请求器占位兜底
       queryText: argsText,
       contentText: argsText,
-      commandArgs: args.length ? args : undefined
+      commandArgs: argsText
     })
   }
 

@@ -40,6 +40,7 @@ export type VariableEntry =
   | { source: 'session'; field: string; key: string }
   | { source: 'history'; field: string; limit?: number }
   | { source: 'meta'; field: string; key: string }
+  | { source: 'command-args'; field: string }
   | { source: 'constant'; field: string; value: string }
   | { source: 'json'; field: string; template: string }
 
@@ -192,6 +193,10 @@ const variableSchema = Schema.union([
     field: Schema.string().required().description('字段名'),
     key: metaKeySchema.default('none').description('变量')
   }).default({ source: 'meta', field: '', key: 'none' }).description('触发元信息'),
+  Schema.object({
+    source: Schema.const('command-args').required(),
+    field: Schema.string().required().description('参数名')
+  }).default({ source: 'command-args', field: '' }).description('指令参数'),
   Schema.object({
     source: Schema.const('constant').required(),
     field: Schema.string().required().description('字段名'),
@@ -495,6 +500,10 @@ function toVariable(entry: VariableEntry): VariableBinding | null {
   if (entry.source === 'history') {
     const limit = Number(entry.limit)
     return { field, source: { type: 'history', ...(limit > 0 ? { limit } : {}) } }
+  }
+  if (entry.source === 'command-args') {
+    // 参数名即 Dify 侧接收指令参数的变量名
+    return { field, source: { type: 'command-args' } }
   }
   // 「无」未选择；历史消息塞在会话字段下拉里的旧形态（≤0.1.2 与 intersect 试验期）不做兼容
   if (entry.key === 'none' || entry.key === 'history') return null

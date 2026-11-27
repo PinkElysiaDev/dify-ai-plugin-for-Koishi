@@ -43,7 +43,7 @@ export interface QuoteBotCondition {
   type: 'quote-bot'
 }
 
-/** 指令触发：指令名注册为顶层 koishi 指令，位置参数按序覆盖单值变量映射 */
+/** 指令触发：指令名注册为顶层 koishi 指令，指令名之后的原文经「指令参数」变量传入 */
 export interface CommandCondition {
   type: 'command'
   command: string
@@ -111,6 +111,8 @@ export type VariableSource =
   | { type: 'session'; key: SessionField }
   | { type: 'history'; limit?: number }
   | { type: 'meta'; key: MetaField }
+  /** 指令名之后的原文参数（仅指令触发有值） */
+  | { type: 'command-args' }
   | { type: 'constant'; value: string }
   | { type: 'json'; template: string }
 
@@ -163,6 +165,6 @@ export interface FireContext {
   imageUrls?: string[]
   /** 无 session 的主动触发（定时/密度到期）从消息池透传的私聊标记：会话绑定与 isDirect 变量用 */
   isDirect?: boolean
-  /** 指令触发的位置参数：按序覆盖单值变量映射的值（JSON 分支不占位） */
-  commandArgs?: string[]
+  /** 指令触发时指令名之后的原文参数（「指令参数」变量的值）；非指令触发为空 */
+  commandArgs?: string
 }
