@@ -137,26 +137,27 @@ function resolveSource(
 const META_PLACEHOLDERS = new Set<MetaField>(['triggerType', 'ruleName', 'triggerTime'])
 
 /**
- * 占位符求值（与会话字段同一套类型规则），返回原生值：
+ * 占位符求值（与会话字段同一套类型与默认值规则），返回原生值：
  * isDirect 为布尔（类型保真），其余会话字段、元信息与 history[:N] 为字符串；
- * 未知或无值得空串。
+ * 未知或取不到的变量用竖线默认值，没有默认值得空串。
  */
 function resolvePlaceholderValue(
   name: string,
   limit: number | undefined,
+  fallback: string | undefined,
   fireCtx: FireContext,
   history: MessageHistory,
   now: string,
   ctx?: Context
 ): boolean | string | number {
   if (name === 'history') {
-    return withFallback(historyVariableOf(fireCtx, history, limit), 'string')
+    return withFallback(historyVariableOf(fireCtx, history, limit), 'string', fallback)
   }
   if (META_PLACEHOLDERS.has(name as MetaField)) {
-    return withFallback(resolveMetaField(name as MetaField, fireCtx, now), 'string')
+    return withFallback(resolveMetaField(name as MetaField, fireCtx, now), 'string', fallback)
   }
   const key = name as SessionField
-  return withFallback(rawSessionField(key, fireCtx, now, ctx), typeOf(key))
+  return withFallback(rawSessionField(key, fireCtx, now, ctx), typeOf(key), fallback)
 }
 
 /** 裸占位符字符串值（"{{x}}" 整串含引号）：替换为原生值的 JSON 字面量，类型随之保真 */
@@ -164,6 +165,16 @@ const BARE_PLACEHOLDER = new RegExp(`"${JSON_PLACEHOLDER.source}"`, 'g')
 
 /** 字符串内的混合占位符转义嵌入（引号、反斜杠、换行等），不破坏 JSON 结构 */
 const escapeJsonText = (value: string) => JSON.stringify(value).slice(1, -1)
+
+/** 模板里的竖线默认值是 JSON 字符串的一部分：先按 JSON 规则还原（\" 即引号），插入时再重新转义；还原失败按原文 */
+function unescapeJsonText(text: string | undefined): string | undefined {
+  if (!text) return text
+  try {
+    return JSON.parse(`"${text}"`) as string
+  } catch {
+    return text
+  }
+}
 
 /** 模板插值：先裸占位符（原生字面量），后字符串内混合占位符（转义拼接） */
 function interpolateTemplate(
@@ -173,13 +184,21 @@ function interpolateTemplate(
   now: string,
   ctx?: Context
 ): string {
-  const resolve = (name: string, limit?: string) =>
-    resolvePlaceholderValue(name, limit ? Number(limit) : undefined, fireCtx, history, now, ctx)
-  const bareReplaced = template.replace(BARE_PLACEHOLDER, (_match, name: string, limit?: string) =>
-    JSON.stringify(resolve(name, limit))
+  const resolve = (name: string, limit?: string, fallback?: string) =>
+    resolvePlaceholderValue(
+      name,
+      limit ? Number(limit) : undefined,
+      unescapeJsonText(fallback),
+      fireCtx,
+      history,
+      now,
+      ctx
+    )
+  const bareReplaced = template.replace(BARE_PLACEHOLDER, (_match, name: string, limit?: string, fallback?: string) =>
+    JSON.stringify(resolve(name, limit, fallback))
   )
-  return bareReplaced.replace(JSON_PLACEHOLDER, (_match, name: string, limit?: string) =>
-    escapeJsonText(String(resolve(name, limit)))
+  return bareReplaced.replace(JSON_PLACEHOLDER, (_match, name: string, limit?: string, fallback?: string) =>
+    escapeJsonText(String(resolve(name, limit, fallback)))
   )
 }
 
