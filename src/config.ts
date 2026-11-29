@@ -37,7 +37,7 @@ export type ConditionEntry =
 
 /** 变量映射的条件分支形态：先选来源分支，再填该分支的字段（历史消息是独立分支） */
 export type VariableEntry =
-  | { source: 'session'; field: string; key: string }
+  | { source: 'session'; field: string; key: string; fallback?: string }
   | { source: 'history'; field: string; limit?: number }
   | { source: 'meta'; field: string; key: string }
   | { source: 'command-args'; field: string }
@@ -181,8 +181,9 @@ const variableSchema = Schema.union([
   Schema.object({
     source: Schema.const('session').required(),
     field: Schema.string().required().description('字段名'),
-    key: sessionKeySchema.default('none').description('变量')
-  }).default({ source: 'session', field: '', key: 'none' }).description('会话字段'),
+    key: sessionKeySchema.default('none').description('变量'),
+    fallback: Schema.string().default('').description('默认值')
+  }).default({ source: 'session', field: '', key: 'none', fallback: '' }).description('会话字段'),
   Schema.object({
     source: Schema.const('history').required(),
     field: Schema.string().required().description('字段名'),
@@ -507,7 +508,13 @@ function toVariable(entry: VariableEntry): VariableBinding | null {
   }
   // 「无」未选择；历史消息塞在会话字段下拉里的旧形态（≤0.1.2 与 intersect 试验期）不做兼容
   if (entry.key === 'none' || entry.key === 'history') return null
-  return { field, source: { type: 'session', key: entry.key as SessionField } }
+  // 默认值首尾空白不算内容：纯空格等同没填（布尔默认值靠「是否填写」判定）
+  const fallback = entry.fallback?.trim()
+  return {
+    field,
+    source: { type: 'session', key: entry.key as SessionField },
+    ...(fallback ? { fallback } : {})
+  }
 }
 
 /**

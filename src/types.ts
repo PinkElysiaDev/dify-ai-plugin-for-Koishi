@@ -123,6 +123,8 @@ export const JSON_PLACEHOLDER = /\{\{\s*(\w+)(?::(\d+))?\s*\}\}/g
 export interface VariableBinding {
   field: string
   source: VariableSource
+  /** 会话字段映射的默认值：变量取不到值时按变量类型转换后使用 */
+  fallback?: string
 }
 
 /** Dify 会话绑定粒度 */

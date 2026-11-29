@@ -1,10 +1,49 @@
 import { Context } from 'koishi'
-import { FireContext, JSON_PLACEHOLDER, MetaField, SessionField, VariableSource } from '../types'
+import {
+  FireContext,
+  JSON_PLACEHOLDER,
+  MetaField,
+  SessionField,
+  VariableBinding,
+  VariableSource
+} from '../types'
 import { buildQuote, formatQuotedMessage, MessageHistory } from '../history'
 import { DifyRule } from '../types'
 import { channelKeyOf } from '../utils/keys'
 
-function resolveSessionField(key: SessionField, fireCtx: FireContext, now: string, ctx?: Context) {
+/** 变量的取值类型：决定默认值如何转换 */
+type VariableType = 'string' | 'boolean' | 'number'
+
+/** 会话字段与 JSON 占位符的取值类型；未列出的按字符串（目前只有「是否私聊」是布尔） */
+const FIELD_TYPES: Partial<Record<SessionField, VariableType>> = { isDirect: 'boolean' }
+
+const typeOf = (key: string): VariableType => FIELD_TYPES[key as SessionField] ?? 'string'
+
+/** 原值是否算取不到：字符串为空串，布尔与数字未给出 */
+const isMissing = (value: unknown) => value === undefined || value === ''
+
+/**
+ * 默认值按变量类型转换：字符串原样采用；布尔填了为 true、没填为 false；
+ * 数字保留数位、每个非数字字符换成 1，没填为 0。导出供冒烟测试直测。
+ */
+export function coerceDefault(text: string, type: VariableType): string | boolean | number {
+  if (type === 'boolean') return text !== ''
+  if (type === 'number') return Number(text.replace(/\D/g, '1'))
+  return text
+}
+
+/**
+ * 取不到值时套用默认值；没填默认值则给该类型的空值（字符串空串、布尔 false、数字 0）。
+ * 有原值一律原样返回。
+ */
+function withFallback(value: unknown, type: VariableType, fallback?: string): string | boolean | number {
+  if (!isMissing(value)) return value as string | boolean | number
+  const text = fallback?.trim()
+  return coerceDefault(text ?? '', type)
+}
+
+/** 会话字段的原值；取不到时为 undefined 或空串，由 withFallback 收口 */
+function rawSessionField(key: SessionField, fireCtx: FireContext, now: string, ctx?: Context): unknown {
   const session = fireCtx.session
   switch (key) {
     case 'userId':
@@ -42,7 +81,7 @@ function resolveSessionField(key: SessionField, fireCtx: FireContext, now: strin
     case 'timestamp':
       return now
     case 'isDirect':
-      return session?.isDirect ?? fireCtx.isDirect ?? false
+      return session?.isDirect ?? fireCtx.isDirect
     default:
       // 变量绑定来自用户配置，key 可能是任意字符串
       return ''
@@ -68,16 +107,18 @@ function historyVariableOf(fireCtx: FireContext, history: MessageHistory, limit?
   return history.toVariable(history.get(channelKey, limit ?? history.limit))
 }
 
+/** 单值来源的取值（已套用该条映射的默认值）；返回 undefined 表示该条不生效 */
 function resolveSource(
-  source: VariableSource,
+  binding: VariableBinding,
   fireCtx: FireContext,
   history: MessageHistory,
   now: string,
   ctx?: Context
 ) {
+  const source: VariableSource = binding.source
   switch (source.type) {
     case 'session':
-      return resolveSessionField(source.key, fireCtx, now, ctx)
+      return withFallback(rawSessionField(source.key, fireCtx, now, ctx), typeOf(source.key), binding.fallback)
     case 'meta':
       return resolveMetaField(source.key, fireCtx, now)
     case 'command-args':
@@ -96,8 +137,8 @@ function resolveSource(
 const META_PLACEHOLDERS = new Set<MetaField>(['triggerType', 'ruleName', 'triggerTime'])
 
 /**
- * 占位符求值（与现有变量系统一一对应），返回原生值：
- * isDirect 为布尔（类型保真），其余 12 会话字段、3 元信息与 history[:N] 为字符串，
+ * 占位符求值（与会话字段同一套类型规则），返回原生值：
+ * isDirect 为布尔（类型保真），其余会话字段、元信息与 history[:N] 为字符串；
  * 未知或无值得空串。
  */
 function resolvePlaceholderValue(
@@ -107,17 +148,15 @@ function resolvePlaceholderValue(
   history: MessageHistory,
   now: string,
   ctx?: Context
-): boolean | string {
+): boolean | string | number {
   if (name === 'history') {
-    return historyVariableOf(fireCtx, history, limit)
-  }
-  if (name === 'isDirect') {
-    return resolveSessionField('isDirect', fireCtx, now, ctx)
+    return withFallback(historyVariableOf(fireCtx, history, limit), 'string')
   }
   if (META_PLACEHOLDERS.has(name as MetaField)) {
-    return resolveMetaField(name as MetaField, fireCtx, now)
+    return withFallback(resolveMetaField(name as MetaField, fireCtx, now), 'string')
   }
-  return String(resolveSessionField(name as SessionField, fireCtx, now, ctx))
+  const key = name as SessionField
+  return withFallback(rawSessionField(key, fireCtx, now, ctx), typeOf(key))
 }
 
 /** 裸占位符字符串值（"{{x}}" 整串含引号）：替换为原生值的 JSON 字面量，类型随之保真 */
@@ -181,7 +220,7 @@ export function resolveVariables(
   }
   for (const binding of rule.variables) {
     if (binding.source.type === 'json') continue
-    const value = resolveSource(binding.source, fireCtx, history, now, ctx)
+    const value = resolveSource(binding, fireCtx, history, now, ctx)
     if (value !== undefined) inputs[binding.field] = value
   }
   return inputs
