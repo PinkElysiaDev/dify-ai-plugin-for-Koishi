@@ -54,13 +54,16 @@ function sessionIdentityOf(session: Session) {
   }
 }
 
-/** 池条目的触发身份（定时与密度到期等无 session 投递用） */
+/**
+ * 池条目的触发身份（定时与密度到期等无 session 投递用）。
+ * 群聊 ID 与消息触发的 sessionIdentityOf 同口径：私聊或无群概念的平台回退频道 ID。
+ */
 function poolIdentityOf(channel: ChannelPool) {
   return {
     platform: channel.platform,
     selfId: channel.selfId,
     channelId: channel.channelId,
-    guildId: channel.guildId
+    guildId: channel.guildId ?? channel.channelId
   }
 }
 
@@ -280,19 +283,23 @@ export class TriggerEngine {
   ) {
     this.beginCooldown(channelKeyOf(channel.platform, channel.channelId), rule.name, densityLane(conditionIndex))
     // 取池内窗口中最后一条真人消息的作者作 userId，与即时密度触发（凑阈值消息的发送者）对齐，
-    // 避免 per-user 规则在到期路径落到 channelId 伪用户、拆出第二段 Dify 会话
+    // 避免 per-user 规则在到期路径落到 channelId 伪用户、拆出第二段 Dify 会话；
+    // 用户名一并带出，免得用户名变量退化成用户 ID
     const windowMs = condition.densityWindowSeconds * 1000
     let userId: string | undefined
+    let username: string | undefined
     for (let i = channel.entries.length - 1; i >= 0; i--) {
       const item = channel.entries[i]
       if (item.role === 'user' && now - item.timestamp <= windowMs) {
         userId = item.userId
+        username = item.username || undefined
         break
       }
     }
     this.run({
       ...poolIdentityOf(channel),
       userId,
+      username,
       triggerType: 'frequency',
       rule,
       ...windowFieldsOf(channel.entries),

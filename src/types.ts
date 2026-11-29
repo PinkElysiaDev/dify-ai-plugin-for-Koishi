@@ -155,6 +155,8 @@ export interface FireContext {
   channelId: string
   guildId?: string
   userId?: string
+  /** 频率到期复查时窗口内最后发言者的用户名（无 session 的触发用）；其余触发为空 */
+  username?: string
   triggerType: TriggerType
   rule: DifyRule
   /** 发给 Dify 的 query：统一消息格式（消息触发为单行，窗口触发为逐行拼接） */

@@ -111,7 +111,7 @@ export class RequestRunner {
     const requestCtx: RequestContext = {
       bindingKey: this.conversationStore.computeBindingKey(app.name, rule, fireCtx),
       difyUser: this.conversationStore.computeDifyUser(rule, fireCtx),
-      inputs: resolveVariables(rule, fireCtx, this.history),
+      inputs: resolveVariables(rule, fireCtx, this.history, this.ctx),
       uploadedFiles: []
     }
 

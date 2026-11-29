@@ -1,18 +1,25 @@
+import { Context } from 'koishi'
 import { FireContext, JSON_PLACEHOLDER, MetaField, SessionField, VariableSource } from '../types'
 import { buildQuote, formatQuotedMessage, MessageHistory } from '../history'
 import { DifyRule } from '../types'
 import { channelKeyOf } from '../utils/keys'
 
-function resolveSessionField(key: SessionField, fireCtx: FireContext, now: string) {
+function resolveSessionField(key: SessionField, fireCtx: FireContext, now: string, ctx?: Context) {
   const session = fireCtx.session
   switch (key) {
     case 'userId':
       return fireCtx.userId ?? session?.userId ?? ''
     case 'botId':
       return fireCtx.selfId ?? session?.selfId ?? ''
-    case 'botName':
-      // 昵称来自适配器登录信息（平台未提供时回退 bot 账号）
-      return session?.bot?.user?.name || session?.bot?.user?.nick || fireCtx.selfId
+    case 'botName': {
+      // 昵称来自适配器登录信息（平台未提供时回退 bot 账号）；
+      // 无 session 的主动触发按触发身份找机器人（与投递的精确匹配同口径）
+      const own = session?.bot?.user
+      const bot = own
+        ? undefined
+        : ctx?.bots?.find((item) => item.platform === fireCtx.platform && item.selfId === fireCtx.selfId)
+      return own?.name || own?.nick || bot?.user?.name || bot?.user?.nick || fireCtx.selfId
+    }
     case 'guildId':
       return fireCtx.guildId ?? ''
     case 'channelId':
@@ -31,7 +38,7 @@ function resolveSessionField(key: SessionField, fireCtx: FireContext, now: strin
     case 'quoteAuthorId':
       return session?.quote?.user?.id ?? ''
     case 'username':
-      return session?.username ?? fireCtx.userId ?? ''
+      return session?.username ?? fireCtx.username ?? fireCtx.userId ?? ''
     case 'timestamp':
       return now
     case 'isDirect':
@@ -65,11 +72,12 @@ function resolveSource(
   source: VariableSource,
   fireCtx: FireContext,
   history: MessageHistory,
-  now: string
+  now: string,
+  ctx?: Context
 ) {
   switch (source.type) {
     case 'session':
-      return resolveSessionField(source.key, fireCtx, now)
+      return resolveSessionField(source.key, fireCtx, now, ctx)
     case 'meta':
       return resolveMetaField(source.key, fireCtx, now)
     case 'command-args':
@@ -97,18 +105,19 @@ function resolvePlaceholderValue(
   limit: number | undefined,
   fireCtx: FireContext,
   history: MessageHistory,
-  now: string
+  now: string,
+  ctx?: Context
 ): boolean | string {
   if (name === 'history') {
     return historyVariableOf(fireCtx, history, limit)
   }
   if (name === 'isDirect') {
-    return resolveSessionField('isDirect', fireCtx, now)
+    return resolveSessionField('isDirect', fireCtx, now, ctx)
   }
   if (META_PLACEHOLDERS.has(name as MetaField)) {
     return resolveMetaField(name as MetaField, fireCtx, now)
   }
-  return String(resolveSessionField(name as SessionField, fireCtx, now))
+  return String(resolveSessionField(name as SessionField, fireCtx, now, ctx))
 }
 
 /** 裸占位符字符串值（"{{x}}" 整串含引号）：替换为原生值的 JSON 字面量，类型随之保真 */
@@ -122,10 +131,11 @@ function interpolateTemplate(
   template: string,
   fireCtx: FireContext,
   history: MessageHistory,
-  now: string
+  now: string,
+  ctx?: Context
 ): string {
   const resolve = (name: string, limit?: string) =>
-    resolvePlaceholderValue(name, limit ? Number(limit) : undefined, fireCtx, history, now)
+    resolvePlaceholderValue(name, limit ? Number(limit) : undefined, fireCtx, history, now, ctx)
   const bareReplaced = template.replace(BARE_PLACEHOLDER, (_match, name: string, limit?: string) =>
     JSON.stringify(resolve(name, limit))
   )
@@ -139,10 +149,11 @@ function resolveJsonObject(
   template: string,
   fireCtx: FireContext,
   history: MessageHistory,
-  now: string
+  now: string,
+  ctx?: Context
 ): Record<string, any> | null {
   try {
-    const parsed = JSON.parse(interpolateTemplate(template, fireCtx, history, now))
+    const parsed = JSON.parse(interpolateTemplate(template, fireCtx, history, now, ctx))
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : null
   } catch {
     return null
@@ -153,22 +164,24 @@ function resolveJsonObject(
  * 按规则的变量映射表构造 Dify inputs。
  * JSON 对象条目作为单一变量整体注入 inputs[字段名]（适配 Dify json_object 特性，
  * 字段名即 Dify 侧该 object 变量的名字）；单条映射后注入覆盖同名键。
+ * ctx 用于无 session 的主动触发取机器人昵称，可省略。
  */
 export function resolveVariables(
   rule: DifyRule,
   fireCtx: FireContext,
-  history: MessageHistory
+  history: MessageHistory,
+  ctx?: Context
 ): Record<string, any> {
   const inputs: Record<string, any> = {}
   const now = new Date().toISOString()
   for (const binding of rule.variables) {
     if (binding.source.type !== 'json') continue
-    const object = resolveJsonObject(binding.source.template, fireCtx, history, now)
+    const object = resolveJsonObject(binding.source.template, fireCtx, history, now, ctx)
     if (object) inputs[binding.field] = object
   }
   for (const binding of rule.variables) {
     if (binding.source.type === 'json') continue
-    const value = resolveSource(binding.source, fireCtx, history, now)
+    const value = resolveSource(binding.source, fireCtx, history, now, ctx)
     if (value !== undefined) inputs[binding.field] = value
   }
   return inputs

@@ -466,17 +466,17 @@ global                    → {应用标识}:global
 
 | 变量 | 内容 |
 |---|---|
-| userId | 发送者用户 ID |
+| userId | 发送者用户 ID；定时触发没有触发者，为空；消息频率到期复查为窗口内最后发言者 |
 | botId | 机器人自身账号 ID |
 | botName | 机器人昵称（适配器登录信息，平台未提供时为账号 ID） |
 | guildId | 群聊 ID，私聊或无群概念的平台为频道 ID |
 | channelId | 频道 ID（私聊形如 private:12345） |
 | platform | 平台标识，如 onebot |
-| messageId | 触发消息的 ID（定时摘要触发为空） |
+| messageId | 触发消息的 ID（定时与消息频率到期复查为空） |
 | content | 触发文本：指令触发为指令名之后的原文，其余触发为**消息原貌**（satori 标签形态：@ 渲染为 `<at id name/>`、图片为 `<img src/>` 标签；@ 机器人自身剔除——触发结构非消息内容，@ 其他人保留）；keyword-prefix 已剥掉开头触发词（图片/@ 开头的消息做前缀感知剥离，保留前缀标签与 @；剥离为空时回退原貌全文）；合并触发为各条原貌逐行拼接；定时与密度触发为池内消息的精简行拼接（`<msg id>内容</msg>`，不带时间与作者属性） |
-| quoteContent | 被引用消息的引用段形态（`<quote time name user>内容</quote>`，与统一格式行同源，不带消息 ID；无引用为空） |
-| quoteAuthorId | 被引用消息的作者 ID |
-| username | 发送者用户名，缺省回退 userId |
+| quoteContent | 被引用消息的引用段形态（`<quote time name user>内容</quote>`，与统一格式行同源，不带消息 ID；无引用或主动触发为空） |
+| quoteAuthorId | 被引用消息的作者 ID（主动触发为空） |
+| username | 发送者用户名，缺省回退 userId；定时触发为空；消息频率到期复查为窗口内最后发言者 |
 | timestamp | 触发时刻，ISO 8601 字符串 |
 | isDirect | 是否私聊，true / false |
 
