@@ -12,7 +12,7 @@ import { RequestRunner } from '../requester/runner'
 import { ConditionMatched, evaluateCondition, matchScope } from './conditions'
 import { ChannelPool, DensityFire, MessagePool } from './pool'
 import { registerPoolEvents } from './pool-events'
-import { RuleScheduler } from './scheduler'
+import { IntervalScheduler, RuleScheduler } from './scheduler'
 import {
   CooldownLane,
   densityLane,
@@ -84,6 +84,9 @@ export function commandArgsTextOf(session: Session): string {
  */
 export class TriggerEngine {
   private scheduler: RuleScheduler
+  private intervals = new IntervalScheduler()
+  /** 带间隔计时的规则（没有定时表达式、有间隔条件），sync 后固定 */
+  private intervalRules: DifyRule[] = []
   private pool: MessagePool
   private cooldown: TriggerCooldown
 
@@ -101,9 +104,10 @@ export class TriggerEngine {
 
   start() {
     this.ctx.middleware((session, next) => this.handleMessage(session, next))
-    // 秒级 tick 驱动定时触发与冷却到期扫描；cordis timer 随上下文自动清理
+    // 秒级 tick 驱动定时触发、间隔到点检查与冷却到期扫描；cordis timer 随上下文自动清理
     this.ctx.setInterval(() => {
       this.scheduler.tick()
+      this.tickIntervals()
       this.tickCooldown()
     }, SCHEDULER_TICK_MS)
     // bot 自己发出的回复也入历史与消息池：历史变量双向可见，摘要/密度 query 里标注为机器人发言
@@ -118,6 +122,8 @@ export class TriggerEngine {
     registerPoolEvents(this.ctx, this.pool)
     this.registerCommands()
     this.scheduler.sync(this.rules)
+    this.intervals.sync(this.rules)
+    this.intervalRules = this.intervals.tracking
     this.ctx.logger.info('已加载 %d 条启用规则', this.rules.length)
   }
 
@@ -165,9 +171,12 @@ export class TriggerEngine {
     this.tickCooldown(channelKey)
     // 历史 / 消息池对所有过路消息生效，无论是否命中规则；entry 统一构造一次共用
     const entry = buildHistoryEntry(session)
+    // 作用域内的间隔规则：消息到达即起算（待命中的频道不动，等判定后再定）
+    const intervalRules = entry ? this.intervalRules.filter((rule) => matchScope(rule.scope, session)) : []
     if (entry) {
       this.history.recordEntry(channelKey, entry)
       this.pool.record(session, entry)
+      for (const rule of intervalRules) this.intervals.touch(rule.name, channelKey)
       const now = session.timestamp ?? Date.now()
       // 密度冷却期即积攒期：消息照常入池，且全部过路消息顺延滑动窗口
       this.cooldown.extendDensityLanes(channelKey, now)
@@ -183,7 +192,13 @@ export class TriggerEngine {
       // 命令链可能延迟判定，覆盖中间件执行期间到期的通道后再判定
       this.tickCooldown(channelKey)
       const matched = this.matchRule(session)
-      if (!matched) return nextMiddleware()
+      // 没被即时条件消费的消息才轮到待命中的间隔规则；被命中的消息由命中的条件回复
+      if (!matched) {
+        if (entry) this.fireArmedIntervals(intervalRules, channelKey)
+        return nextMiddleware()
+      }
+      // 被即时条件消费（立即回复或冷却缓冲）：待命中的间隔规则结束待命，从这条消息起算
+      for (const rule of intervalRules) this.intervals.consume(rule.name, channelKey)
       // 消息通道冷却中：缓存命中消息并顺延滑动窗口，到期合并为一次触发
       if (this.cooldown.isCooling(channelKey, matched.rule.name, 'message', Date.now())) {
         this.cooldown.bufferMessage(channelKey, matched.rule.name, {
@@ -308,19 +323,52 @@ export class TriggerEngine {
   }
 
   /**
-   * 定时触发（消息摘要）：把消息池内该规则作用域有消息的每个频道各发一次请求（取走即清空全池）。
-   * 频道身份取自池内最近一条消息；无消息的频道自然跳过。定时不受冷却影响。
+   * 定时表达式触发：到点把消息池内该规则作用域有未回复真人消息的频道各发一次请求（取走即清空全池）。
+   * 没有未回复消息的频道跳过，等下一个时间点。定时不受冷却影响。
    */
   private fireSchedule(rule: DifyRule) {
-    for (const channel of this.pool.takeSchedule(rule)) {
-      this.run({
-        ...poolIdentityOf(channel),
-        triggerType: 'cron',
-        rule,
-        ...windowFieldsOf(channel.entries),
-        isDirect: channel.isDirect
-      })
+    for (const channel of this.pool.takeSchedule(rule)) this.fireScheduled(rule, channel)
+  }
+
+  /** 间隔到点检查：有未回复消息的频道触发并重新计时，没有的进入待命 */
+  private tickIntervals() {
+    if (!this.intervalRules.length) return
+    for (const { rule, channelKey } of this.intervals.takeDue(Date.now())) {
+      const channel = this.pool.takeScheduleChannel(rule, channelKey)
+      if (!channel) {
+        this.intervals.markIdle(rule.name, channelKey)
+        continue
+      }
+      this.intervals.restart(rule.name, channelKey)
+      this.fireScheduled(rule, channel)
     }
+  }
+
+  /**
+   * 待命中的间隔规则被一条未被即时条件消费的消息唤起：立即触发并重新计时。
+   * 窗口只有一个，先到的规则取走并发请求，其余待命规则只重新计时。
+   */
+  private fireArmedIntervals(intervalRules: DifyRule[], channelKey: string) {
+    let taken = false
+    for (const rule of intervalRules) {
+      if (!this.intervals.takeArmed(rule.name, channelKey)) continue
+      const channel = taken ? null : this.pool.takeScheduleChannel(rule, channelKey)
+      taken = taken || channel != null
+      if (channel) this.fireScheduled(rule, channel)
+    }
+  }
+
+  /**
+   * 定时类触发（定时表达式到点 / 间隔到点 / 待命后立即）：调用前已确认窗口里有未回复的真人消息并取走全池。
+   */
+  private fireScheduled(rule: DifyRule, channel: ChannelPool) {
+    this.run({
+      ...poolIdentityOf(channel),
+      triggerType: 'cron',
+      rule,
+      ...windowFieldsOf(channel.entries),
+      isDirect: channel.isDirect
+    })
   }
 
   /** 扫描冷却到期（带频道只扫该频道，消息路径用；每秒 interval 全量扫描）：消息通道合并触发，密度通道复查池 */
