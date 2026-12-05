@@ -7,19 +7,22 @@ import { channelKeyOf } from '../utils/keys'
 /** 每频道池容量上限：无规则触发时防止缓冲无限增长 */
 const POOL_CAPACITY = 1024
 
-/** 一个频道的缓冲池：密度与定时共用，谁先触发谁取走清空 */
-export interface ChannelPool {
+/** 频道的触发身份 */
+export interface PoolIdentity {
   platform: string
   channelId: string
   guildId?: string
-  /** 定时投递凭据，跟随最近一条消息的 bot */
   selfId: string
   isDirect?: boolean
+}
+
+/** 一个频道的缓冲池：密度与定时共用，谁先触发谁取走清空 */
+export interface ChannelPool extends PoolIdentity {
   entries: HistoryEntry[]
 }
 
 /** 按池身份与条目作者构造 matchScope 可判定的会话形状（matchScope 只读这几个字段） */
-function scopeSessionOf(pool: ChannelPool, entry: HistoryEntry): Session {
+export function scopeSessionOf(pool: PoolIdentity, entry: HistoryEntry): Session {
   return {
     platform: pool.platform,
     selfId: pool.selfId,
@@ -28,6 +31,20 @@ function scopeSessionOf(pool: ChannelPool, entry: HistoryEntry): Session {
     userId: entry.userId,
     isDirect: pool.isDirect,
   } as Session
+}
+
+/**
+ * 最后一条未被即时回复、且在规则作用域内的真人消息。
+ * 定时类触发以它为依据：有没有它决定触不触发。
+ */
+export function lastPendingOf(rule: DifyRule, identity: PoolIdentity, entries: HistoryEntry[]): HistoryEntry | undefined {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const item = entries[i]
+    if (item.role === 'user' && !item.replied && matchScope(rule.scope, scopeSessionOf(identity, item))) {
+      return item
+    }
+  }
+  return undefined
 }
 
 export interface DensityFire {
@@ -136,14 +153,28 @@ export class MessagePool {
     return pool
   }
 
-  /** 定时到点：取走该规则作用域内有消息的所有频道（整池清空，含未过作用域的条目） */
+  /** 该频道池内最后一条未被即时回复、且在规则作用域内的真人消息 */
+  lastPending(rule: DifyRule, pool: ChannelPool): HistoryEntry | undefined {
+    return lastPendingOf(rule, pool, pool.entries)
+  }
+
+  /**
+   * 定时取走指定频道：作用域内有未回复的真人消息才取（整池清空，含已回复条目、bot 行与事件），
+   * 否则原样保留并返回 null——已被回复的消息、机器人自己的发言与群事件都不构成触发理由。
+   */
+  takeScheduleChannel(rule: DifyRule, channelKey: string): ChannelPool | null {
+    const pool = this.channels.get(channelKey)
+    if (!pool || !this.lastPending(rule, pool)) return null
+    this.channels.delete(channelKey)
+    return pool
+  }
+
+  /** 定时到点：取走该规则作用域内有未回复真人消息的所有频道 */
   takeSchedule(rule: DifyRule): ChannelPool[] {
     const taken: ChannelPool[] = []
-    for (const [key, pool] of this.channels) {
-      const matched = pool.entries.some((entry) => matchScope(rule.scope, scopeSessionOf(pool, entry)))
-      if (!matched) continue
-      taken.push(pool)
-      this.channels.delete(key)
+    for (const key of [...this.channels.keys()]) {
+      const pool = this.takeScheduleChannel(rule, key)
+      if (pool) taken.push(pool)
     }
     return taken
   }
