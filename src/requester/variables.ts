@@ -47,7 +47,8 @@ function rawSessionField(key: SessionField, fireCtx: FireContext, now: string, c
   const session = fireCtx.session
   switch (key) {
     case 'userId':
-      return fireCtx.userId ?? session?.userId ?? ''
+      // 主动发言（定时/频率）读所针对消息的发送者；消息类触发读会话身份
+      return fireCtx.speaker?.id ?? fireCtx.userId ?? session?.userId ?? ''
     case 'botId':
       return fireCtx.selfId ?? session?.selfId ?? ''
     case 'botName': {
@@ -77,7 +78,8 @@ function rawSessionField(key: SessionField, fireCtx: FireContext, now: string, c
     case 'quoteAuthorId':
       return session?.quote?.user?.id ?? ''
     case 'username':
-      return session?.username ?? fireCtx.username ?? fireCtx.userId ?? ''
+      // 主动发言的 ID 与名字都取所针对消息的发送者，保证是同一个人；消息类触发读会话
+      return fireCtx.speaker?.name ?? fireCtx.speaker?.id ?? session?.username ?? fireCtx.userId ?? ''
     case 'timestamp':
       return now
     case 'isDirect':

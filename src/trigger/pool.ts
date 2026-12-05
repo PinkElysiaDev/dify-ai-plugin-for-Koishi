@@ -7,7 +7,7 @@ import { channelKeyOf } from '../utils/keys'
 /** 每频道池容量上限：无规则触发时防止缓冲无限增长 */
 const POOL_CAPACITY = 1024
 
-/** 频道的触发身份 */
+/** 频道的触发身份（密度即时触发由会话给出，池与定时类触发由池记录给出） */
 export interface PoolIdentity {
   platform: string
   channelId: string
@@ -21,7 +21,7 @@ export interface ChannelPool extends PoolIdentity {
   entries: HistoryEntry[]
 }
 
-/** 按池身份与条目作者构造 matchScope 可判定的会话形状（matchScope 只读这几个字段） */
+/** 按频道身份与条目作者构造 matchScope 可判定的会话形状（matchScope 只读这几个字段） */
 export function scopeSessionOf(pool: PoolIdentity, entry: HistoryEntry): Session {
   return {
     platform: pool.platform,
@@ -35,7 +35,7 @@ export function scopeSessionOf(pool: PoolIdentity, entry: HistoryEntry): Session
 
 /**
  * 最后一条未被即时回复、且在规则作用域内的真人消息。
- * 定时类触发以它为依据：有没有它决定触不触发。
+ * 定时类触发以它为依据（有没有它决定触不触发），并取它的发送者作为用户字段。
  */
 export function lastPendingOf(rule: DifyRule, identity: PoolIdentity, entries: HistoryEntry[]): HistoryEntry | undefined {
   for (let i = entries.length - 1; i >= 0; i--) {

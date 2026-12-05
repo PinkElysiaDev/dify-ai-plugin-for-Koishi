@@ -1,5 +1,5 @@
 import { Context, Next, Session } from 'koishi'
-import { CooldownSetting, CommandCondition, DensityCondition, DifyRule, FireContext } from '../types'
+import { CooldownSetting, CommandCondition, DifyRule, FireContext } from '../types'
 import {
   MessageHistory,
   buildHistoryEntry,
@@ -10,7 +10,7 @@ import {
 } from '../history'
 import { RequestRunner } from '../requester/runner'
 import { ConditionMatched, evaluateCondition, matchScope } from './conditions'
-import { ChannelPool, DensityFire, MessagePool } from './pool'
+import { ChannelPool, DensityFire, lastPendingOf, MessagePool, PoolIdentity, scopeSessionOf } from './pool'
 import { registerPoolEvents } from './pool-events'
 import { IntervalScheduler, RuleScheduler } from './scheduler'
 import {
@@ -54,6 +54,17 @@ function sessionIdentityOf(session: Session) {
   }
 }
 
+/** 消息会话的频道身份：不含触发者——主动发言的会话按频道绑定，不接到触发者名下 */
+function channelIdentityOf(session: Session): PoolIdentity {
+  return {
+    platform: session.platform,
+    selfId: session.selfId,
+    channelId: session.channelId,
+    guildId: session.guildId ?? session.channelId,
+    isDirect: session.isDirect
+  }
+}
+
 /**
  * 池条目的触发身份（定时与密度到期等无 session 投递用）。
  * 群聊 ID 与消息触发的 sessionIdentityOf 同口径：私聊或无群概念的平台回退频道 ID。
@@ -64,6 +75,17 @@ function poolIdentityOf(channel: ChannelPool) {
     selfId: channel.selfId,
     channelId: channel.channelId,
     guildId: channel.guildId ?? channel.channelId
+  }
+}
+
+/**
+ * 主动发言所针对的那条未回复消息的发送者：仅供变量取值。
+ * 触发条件保证了这条消息存在。
+ */
+function targetFieldsOf(target: HistoryEntry | undefined) {
+  if (!target) return {}
+  return {
+    speaker: { id: target.userId, name: target.username }
   }
 }
 
@@ -254,11 +276,13 @@ export class TriggerEngine {
   }
 
   private fireDensity(fire: DensityFire, session: Session) {
-    // 密度只作触发依据：query 为取走的该频道全池消息（统一格式），content 用精简行
+    // 密度只作触发依据：query 为取走的该频道全池消息（统一格式），content 用精简行。
+    // 发送者只进变量不进会话绑定：主动发言的会话按频道走
     this.beginCooldown(channelKeyOf(session.platform, session.channelId), fire.rule.name, densityLane(fire.conditionIndex))
     this.run({
       session,
-      ...sessionIdentityOf(session),
+      ...channelIdentityOf(session),
+      ...targetFieldsOf(lastPendingOf(fire.rule, channelIdentityOf(session), fire.entries)),
       triggerType: 'frequency',
       rule: fire.rule,
       ...windowFieldsOf(fire.entries)
@@ -289,32 +313,12 @@ export class TriggerEngine {
   }
 
   /** 密度冷却到期复查达标：无当前消息，用池身份构造上下文（投递同定时路径） */
-  private fireDensityExpiry(
-    rule: DifyRule,
-    condition: DensityCondition,
-    conditionIndex: number,
-    channel: ChannelPool,
-    now: number
-  ) {
+  private fireDensityExpiry(rule: DifyRule, conditionIndex: number, channel: ChannelPool) {
     this.beginCooldown(channelKeyOf(channel.platform, channel.channelId), rule.name, densityLane(conditionIndex))
-    // 取池内窗口中最后一条真人消息的作者作 userId，与即时密度触发（凑阈值消息的发送者）对齐，
-    // 避免 per-user 规则在到期路径落到 channelId 伪用户、拆出第二段 Dify 会话；
-    // 用户名一并带出，免得用户名变量退化成用户 ID
-    const windowMs = condition.densityWindowSeconds * 1000
-    let userId: string | undefined
-    let username: string | undefined
-    for (let i = channel.entries.length - 1; i >= 0; i--) {
-      const item = channel.entries[i]
-      if (item.role === 'user' && now - item.timestamp <= windowMs) {
-        userId = item.userId
-        username = item.username || undefined
-        break
-      }
-    }
+    // 复查达标才走到这里：池内有足够的未回复真人消息，取其中最后一条作为这次发言所针对的消息
     this.run({
       ...poolIdentityOf(channel),
-      userId,
-      username,
+      ...targetFieldsOf(lastPendingOf(rule, channel, channel.entries)),
       triggerType: 'frequency',
       rule,
       ...windowFieldsOf(channel.entries),
@@ -360,10 +364,12 @@ export class TriggerEngine {
 
   /**
    * 定时类触发（定时表达式到点 / 间隔到点 / 待命后立即）：调用前已确认窗口里有未回复的真人消息并取走全池。
+   * 取其中最后一条作为这次发言所针对的消息；会话按频道绑定。
    */
   private fireScheduled(rule: DifyRule, channel: ChannelPool) {
     this.run({
       ...poolIdentityOf(channel),
+      ...targetFieldsOf(lastPendingOf(rule, channel, channel.entries)),
       triggerType: 'cron',
       rule,
       ...windowFieldsOf(channel.entries),
@@ -394,6 +400,6 @@ export class TriggerEngine {
     const condition = rule.conditions[index]
     if (condition?.type !== 'frequency') return
     const channel = this.pool.takeDensityChannel(rule, condition, expired.channelKey, now)
-    if (channel) this.fireDensityExpiry(rule, condition, index, channel, now)
+    if (channel) this.fireDensityExpiry(rule, index, channel)
   }
 }

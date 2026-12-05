@@ -151,17 +151,18 @@ export interface DifyRule {
   conversationScope: ConversationScope
 }
 
-/** 一次触发运行的完整上下文（消息触发与定时摘要通用） */
+/** 一次触发运行的完整上下文（消息触发与主动发言通用） */
 export interface FireContext {
-  /** 消息触发与密度触发时存在；定时摘要触发时为空 */
+  /** 消息触发与频率即时触发时存在；定时类与频率到期复查触发时为空 */
   session?: Session
   platform: string
   selfId: string
   channelId: string
   guildId?: string
+  /** 触发者用户 ID：仅消息类触发设置。会话绑定读它，主动发言不设（会话按频道绑定） */
   userId?: string
-  /** 频率到期复查时窗口内最后发言者的用户名（无 session 的触发用）；其余触发为空 */
-  username?: string
+  /** 主动发言所针对的那条未回复消息的发送者：仅供变量取值，不参与会话绑定 */
+  speaker?: { id: string; name?: string }
   triggerType: TriggerType
   rule: DifyRule
   /** 发给 Dify 的 query：统一消息格式（消息触发为单行，窗口触发为逐行拼接） */
@@ -170,7 +171,7 @@ export interface FireContext {
   contentText: string
   /** 本次触发相关消息的图片 URL（合并/密度/定时的池或缓冲条目合集）：供上传管线补齐非首条消息的图片 */
   imageUrls?: string[]
-  /** 无 session 的主动触发（定时/密度到期）从消息池透传的私聊标记：会话绑定与 isDirect 变量用 */
+  /** 无 session 的主动触发（定时/频率到期）从消息池透传的私聊标记：会话绑定与 isDirect 变量用 */
   isDirect?: boolean
   /** 指令触发时指令名之后的原文参数（「指令参数」变量的值）；非指令触发为空 */
   commandArgs?: string
