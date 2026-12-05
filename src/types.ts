@@ -163,6 +163,11 @@ export interface FireContext {
   userId?: string
   /** 主动发言所针对的那条未回复消息的发送者：仅供变量取值，不参与会话绑定 */
   speaker?: { id: string; name?: string }
+  /**
+   * 无会话的主动发言的回复锚点（所针对消息的 ID 与时间）：仅供投递，
+   * 适配器在有效期内按回复发出，过期退回主动消息；不参与变量取值
+   */
+  anchor?: { messageId: string; timestamp: number; userId: string; username: string }
   triggerType: TriggerType
   rule: DifyRule
   /** 发给 Dify 的 query：统一消息格式（消息触发为单行，窗口触发为逐行拼接） */

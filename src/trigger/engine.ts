@@ -79,13 +79,23 @@ function poolIdentityOf(channel: ChannelPool) {
 }
 
 /**
- * 主动发言所针对的那条未回复消息的发送者：仅供变量取值。
- * 触发条件保证了这条消息存在。
+ * 主动发言所针对的那条未回复消息带出的两个字段：发送者（仅供变量取值）与回复锚点（仅供投递）。
+ * 触发条件保证了这条消息存在；平台没有下发消息 ID 时没有锚点，按主动消息投递。
  */
 function targetFieldsOf(target: HistoryEntry | undefined) {
   if (!target) return {}
   return {
-    speaker: { id: target.userId, name: target.username }
+    speaker: { id: target.userId, name: target.username },
+    ...(target.messageId
+      ? {
+          anchor: {
+            messageId: target.messageId,
+            timestamp: target.timestamp,
+            userId: target.userId,
+            username: target.username
+          }
+        }
+      : {})
   }
 }
 

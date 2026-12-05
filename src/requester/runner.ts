@@ -1,4 +1,4 @@
-import { Context, h } from 'koishi'
+import { Bot, Context, h, Universal } from 'koishi'
 import { AppConfigEntry, Config, resolveQuoteConfig, resolveUploadConfig } from '../config'
 import { DifyRule, FireContext, isMessageTrigger } from '../types'
 import { MessageHistory } from '../history'
@@ -24,6 +24,25 @@ interface DifyReply {
 
 /** 纯 @ / 纯引用等无文本触发使用的占位 query（Dify 要求非空） */
 const FALLBACK_QUERY = '（本次触发无文本内容，请参考变量中的上下文）'
+
+/**
+ * 回复锚点的投递会话：只带频道、消息 ID 与时间，供适配器按回复发出——
+ * 适配器在消息有效期内会带上回复凭据（QQ 官方私聊只有这样才能发给没加好友的人），过期自动退回主动消息。
+ * 只用于投递，不参与变量取值。
+ */
+function anchorSessionOf(bot: Bot, fireCtx: FireContext): ReturnType<Bot['session']> {
+  const { anchor } = fireCtx
+  return bot.session({
+    channel: {
+      id: fireCtx.channelId,
+      type: fireCtx.isDirect ? Universal.Channel.Type.DIRECT : Universal.Channel.Type.TEXT
+    },
+    guild: fireCtx.guildId ? { id: fireCtx.guildId } : undefined,
+    user: { id: anchor.userId, name: anchor.username },
+    message: { id: anchor.messageId },
+    timestamp: anchor.timestamp
+  })
+}
 
 /** workflow 被视为成功的状态 */
 const SUCCESS_STATUSES = ['succeeded', 'partial-succeeded']
@@ -236,7 +255,7 @@ export class RequestRunner {
       await this.sendAll(messages, (message) => fireCtx.session.send(message))
       return
     }
-    // 定时摘要与密度到期复查触发（无 session）：优先用触发凭据里的 bot 账号，离线才回退同平台任一 bot
+    // 主动发言（定时类与频率到期复查触发，无 session）：优先用触发凭据里的 bot 账号，离线才回退同平台任一 bot
     const bots = Object.values(this.ctx.bots)
     const bot =
       bots.find((b) => b.platform === fireCtx.platform && b.selfId === fireCtx.selfId) ??
@@ -245,6 +264,12 @@ export class RequestRunner {
       this.ctx.logger.warn('平台 %s 上没有可用 bot，无法发送主动消息', fireCtx.platform)
       return
     }
-    await this.sendAll(messages, (message) => bot.sendMessage(fireCtx.channelId, message))
+    // 有回复锚点时带上锚点消息的会话发送（与会话发送同一调用，适配器据此按回复发出），没有锚点才是主动消息
+    const anchor = fireCtx.anchor ? anchorSessionOf(bot, fireCtx) : undefined
+    await this.sendAll(messages, (message) =>
+      anchor
+        ? bot.sendMessage(fireCtx.channelId, message, undefined, { session: anchor })
+        : bot.sendMessage(fireCtx.channelId, message)
+    )
   }
 }
