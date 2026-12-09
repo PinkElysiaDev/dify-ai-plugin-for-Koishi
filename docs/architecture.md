@@ -488,8 +488,8 @@ global                    → {应用标识}:global
 | platform | 平台标识，如 onebot |
 | messageId | 触发消息的 ID；主动发言为空（回复锚点只用于发送，不进变量） |
 | content | 触发文本：指令触发为指令名之后的原文，其余触发为**消息原貌**（satori 标签形态：@ 渲染为 `<at id name/>`、图片为 `<img src/>` 标签；@ 机器人自身剔除——触发结构非消息内容，@ 其他人保留）；keyword-prefix 已剥掉开头触发词（图片/@ 开头的消息做前缀感知剥离，保留前缀标签与 @；剥离为空时回退原貌全文）；合并触发为各条原貌逐行拼接；定时与密度触发为池内消息的精简行拼接（`<msg id>内容</msg>`，不带时间与作者属性） |
-| quoteContent | 被引用消息的引用段形态（`<quote time name user>内容</quote>`，与统一格式行同源，不带消息 ID；无引用或主动触发为空） |
-| quoteAuthorId | 被引用消息的作者 ID（主动触发为空） |
+| quoteContent | 被引用消息的引用段形态（`<quote time name user>内容</quote>`，与统一格式行同源，不带消息 ID；无引用或主动触发为空）。适配器给不出作者时省略 name 与 user，连内容也拿不到时是空引用段 |
+| quoteAuthorId | 被引用消息的作者 ID（主动触发或适配器给不出作者时为空） |
 | username | 发送者用户名，缺省回退 userId；主动发言取所针对消息的发送者 |
 | timestamp | 触发时刻，ISO 8601 字符串 |
 | isDirect | 是否私聊，true / false |
@@ -597,7 +597,7 @@ inputs = { "prompt": "一只猫 水彩", "uid": "发送者用户 ID" }
 ```
 
 - 消息条目：开标签与闭标签各自独立成行，**正文（含换行）原样保留在中间**；属性序 `id`（缺消息 ID 省略）→ `time`（本地时区秒级）→ `name` → `user` → `role="bot"`（bot 自身发言）→ 裸布尔状态属性（`replied` 已回复 / `deleted` 已撤回）
-- 引用段 `<quote time name user>内容</quote>` 作为正文前缀同行衔接，不展示消息 ID
+- 引用段 `<quote time name user>内容</quote>` 作为正文前缀同行衔接，不展示消息 ID；适配器给不出作者时省略 name 与 user，连内容也拿不到时是空引用段
 - 正文文本转义 `&` `<` `>`（属性值另转 `"`）；@ 元素渲染为 `<at id="…" name="…"/>`（缺 name 只留 id）：统一格式行（query、历史消息）保留 @ 机器人自身的渲染；content 变量与精简行剔除 @ 机器人自身（at 元素 id 等于消息的 selfId 时跳过），@ 其他人两通道均保留
 - 图片元素渲染为 `<img src="URL摘要"/>`（URL 的 SHA-1 前 8 位十六进制，同 URL 同标识，无 URL 退回 `<img/>`）——query 里的标签与随请求上传的文件按标识对应；本次上传中被丢弃的图片（数量截断 / 大小超限 / 下载或上传失败）标签追加 `dropped` 属性
 - bot 自己的回复同样入记录（历史变量与消息池均含），name 为 bot 昵称（适配器登录信息，缺省回退 bot 账号）、身份靠 `role="bot"` 属性标注

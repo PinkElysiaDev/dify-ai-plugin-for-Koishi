@@ -2,11 +2,13 @@ import { Session } from 'koishi'
 import { escapeAttr, extractImageUrls, extractTextWithPlaceholders } from './utils/session-text'
 import { channelKeyOf } from './utils/keys'
 
-/** 被引用消息的呈现所需字段（无消息 ID，与格式规范一致） */
+/** 被引用消息的呈现所需字段（无消息 ID，与格式规范一致）；适配器给不出作者时没有 author */
 export interface QuotedMessage {
   timestamp: number
-  userId: string
-  username: string
+  author?: {
+    id: string
+    name: string
+  }
   content: string
 }
 
@@ -73,12 +75,10 @@ function formatEventEntry(entry: HistoryEntry): string {
   return `<event ${attrs}/>`
 }
 
-/** 引用段：<quote time name user>内容</quote>（quoteContent 变量与统一格式行同源，不带消息 ID） */
+/** 引用段：<quote time name user>内容</quote>（quoteContent 变量与统一格式行同源，不带消息 ID）；作者取不到时省略 name 与 user */
 export function formatQuotedMessage(quote: QuotedMessage): string {
-  return (
-    `<quote ${attr('time', formatTimestamp(quote.timestamp))} ` +
-    `${attr('name', quote.username)} ${attr('user', quote.userId)}>${quote.content}</quote>`
-  )
+  const author = quote.author ? ` ${attr('name', quote.author.name)} ${attr('user', quote.author.id)}` : ''
+  return `<quote ${attr('time', formatTimestamp(quote.timestamp))}${author}>${quote.content}</quote>`
 }
 
 export function formatHistoryEntry(entry: HistoryEntry): string {
@@ -114,15 +114,19 @@ export function formatHistoryBrief(entries: HistoryEntry[]): string {
     .join('\n')
 }
 
-/** 从会话的引用对象构造引用段数据（quoteContent 变量与消息条目共用） */
+/** 从会话的引用对象构造引用段数据（quoteContent 变量与消息条目共用）；无引用返回 undefined，作者取不到时不带 author */
 export function buildQuote(session: Session): QuotedMessage | undefined {
   const quote = session.quote
-  if (!quote?.user?.id) return undefined
+  if (!quote) return undefined
   return {
     timestamp: quote.timestamp ? quote.timestamp * 1000 : Date.now(),
-    userId: quote.user.id,
-    username: quote.user.name || quote.user.id,
-    content: extractTextWithPlaceholders({ ...session, elements: undefined, content: quote.content } as Session)
+    ...(quote.user?.id ? { author: { id: quote.user.id, name: quote.user.name || quote.user.id } } : {}),
+    // 被引用内容优先用适配器给的元素（文字原样转义，不会把尖括号文本当成标签丢掉），没有元素才按文本解析
+    content: extractTextWithPlaceholders({
+      ...session,
+      elements: quote.elements?.length ? quote.elements : undefined,
+      content: quote.content
+    } as Session)
   }
 }
 
