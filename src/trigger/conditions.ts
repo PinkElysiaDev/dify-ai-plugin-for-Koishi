@@ -73,6 +73,9 @@ export function evaluateCondition(
       if (!author || !condition.userIds.includes(author)) return null
       return { type: 'quote-user', contentText: verbatim }
     }
+    case 'any-message':
+      // 作用域内的任何消息都命中；冷却、合并与优先级在引擎里，与其它消息条件同一条路径
+      return { type: 'any-message', contentText: verbatim }
     default:
       // cron / frequency 不是消息条件，由调度器与消息池处理
       return null

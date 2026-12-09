@@ -8,6 +8,7 @@ export type MessageTriggerType =
   | 'at-user'
   | 'quote-bot'
   | 'quote-user'
+  | 'any-message'
   | 'merged'
   | 'command'
 
@@ -43,6 +44,11 @@ export interface QuoteBotCondition {
   type: 'quote-bot'
 }
 
+/** 任意消息（无参数）：作用域内的任何消息都命中 */
+export interface AnyMessageCondition {
+  type: 'any-message'
+}
+
 /** 指令触发：指令名注册为顶层 koishi 指令，指令名之后的原文经「指令参数」变量传入 */
 export interface CommandCondition {
   type: 'command'
@@ -72,6 +78,7 @@ export type TriggerCondition =
   | UserCondition
   | AtBotCondition
   | QuoteBotCondition
+  | AnyMessageCondition
   | CommandCondition
   | ScheduleCondition
   | DensityCondition
