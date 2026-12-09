@@ -159,9 +159,9 @@ export interface FireContext {
   selfId: string
   channelId: string
   guildId?: string
-  /** 触发者用户 ID：仅消息类触发设置。会话绑定读它，主动发言不设（会话按频道绑定） */
+  /** 触发者用户 ID，会话绑定读它：消息类触发取发消息的人；主动发言在群聊不设（会话按频道绑定），在私聊取所针对消息的发送者 */
   userId?: string
-  /** 主动发言所针对的那条未回复消息的发送者：仅供变量取值，不参与会话绑定 */
+  /** 主动发言所针对的那条未回复消息的发送者：供变量取值；私聊下它同时作为 userId 参与会话绑定 */
   speaker?: { id: string; name?: string }
   /**
    * 无会话的主动发言的回复锚点（所针对消息的 ID 与时间）：仅供投递，

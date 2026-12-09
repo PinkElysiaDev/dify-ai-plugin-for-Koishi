@@ -35,7 +35,8 @@ export function scopeSessionOf(pool: PoolIdentity, entry: HistoryEntry): Session
 
 /**
  * 最后一条未被即时回复、且在规则作用域内的真人消息。
- * 定时类触发以它为依据（有没有它决定触不触发），并取它的发送者与消息本身作为用户字段和回复锚点。
+ * 定时类触发以它为依据（有没有它决定触不触发），并取它的发送者作为用户字段、消息本身作为回复锚点；
+ * 私聊下发送者还作为会话绑定的用户。
  */
 export function lastPendingOf(rule: DifyRule, identity: PoolIdentity, entries: HistoryEntry[]): HistoryEntry | undefined {
   for (let i = entries.length - 1; i >= 0; i--) {

@@ -54,7 +54,7 @@ function sessionIdentityOf(session: Session) {
   }
 }
 
-/** 消息会话的频道身份：不含触发者——主动发言的会话按频道绑定，不接到触发者名下 */
+/** 消息会话的频道身份：不含触发者——群聊的主动发言按频道绑定，不接到触发者名下 */
 function channelIdentityOf(session: Session): PoolIdentity {
   return {
     platform: session.platform,
@@ -79,13 +79,15 @@ function poolIdentityOf(channel: ChannelPool) {
 }
 
 /**
- * 主动发言所针对的那条未回复消息带出的两个字段：发送者（仅供变量取值）与回复锚点（仅供投递）。
+ * 主动发言所针对的那条未回复消息带出的字段：发送者（供变量取值）、回复锚点（仅供投递）。
+ * 私聊下发送者同时作为绑定用户——私聊的频道就是对方本人，主动发言接着这个人的对话走，不另起一段。
  * 触发条件保证了这条消息存在；平台没有下发消息 ID 时没有锚点，按主动消息投递。
  */
-function targetFieldsOf(target: HistoryEntry | undefined) {
+function targetFieldsOf(target: HistoryEntry | undefined, isDirect?: boolean) {
   if (!target) return {}
   return {
     speaker: { id: target.userId, name: target.username },
+    ...(isDirect ? { userId: target.userId } : {}),
     ...(target.messageId
       ? {
           anchor: {
@@ -287,12 +289,12 @@ export class TriggerEngine {
 
   private fireDensity(fire: DensityFire, session: Session) {
     // 密度只作触发依据：query 为取走的该频道全池消息（统一格式），content 用精简行。
-    // 发送者只进变量不进会话绑定：主动发言的会话按频道走
+    // 发送者只进变量不进会话绑定：群聊的主动发言按频道走，私聊按对方用户绑定
     this.beginCooldown(channelKeyOf(session.platform, session.channelId), fire.rule.name, densityLane(fire.conditionIndex))
     this.run({
       session,
       ...channelIdentityOf(session),
-      ...targetFieldsOf(lastPendingOf(fire.rule, channelIdentityOf(session), fire.entries)),
+      ...targetFieldsOf(lastPendingOf(fire.rule, channelIdentityOf(session), fire.entries), session.isDirect),
       triggerType: 'frequency',
       rule: fire.rule,
       ...windowFieldsOf(fire.entries)
@@ -328,7 +330,7 @@ export class TriggerEngine {
     // 复查达标才走到这里：池内有足够的未回复真人消息，取其中最后一条作为这次发言所针对的消息
     this.run({
       ...poolIdentityOf(channel),
-      ...targetFieldsOf(lastPendingOf(rule, channel, channel.entries)),
+      ...targetFieldsOf(lastPendingOf(rule, channel, channel.entries), channel.isDirect),
       triggerType: 'frequency',
       rule,
       ...windowFieldsOf(channel.entries),
@@ -374,12 +376,12 @@ export class TriggerEngine {
 
   /**
    * 定时类触发（定时表达式到点 / 间隔到点 / 待命后立即）：调用前已确认窗口里有未回复的真人消息并取走全池。
-   * 取其中最后一条作为这次发言所针对的消息；会话按频道绑定。
+   * 取其中最后一条作为这次发言所针对的消息；会话按频道绑定，私聊按对方用户绑定。
    */
   private fireScheduled(rule: DifyRule, channel: ChannelPool) {
     this.run({
       ...poolIdentityOf(channel),
-      ...targetFieldsOf(lastPendingOf(rule, channel, channel.entries)),
+      ...targetFieldsOf(lastPendingOf(rule, channel, channel.entries), channel.isDirect),
       triggerType: 'cron',
       rule,
       ...windowFieldsOf(channel.entries),
