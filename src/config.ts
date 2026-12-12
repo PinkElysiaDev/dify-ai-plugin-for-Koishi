@@ -79,6 +79,7 @@ export interface Config {
   uploadFiles: boolean
   maxCount: number
   maxSizeMb: number
+  uploadFilesForProactive: boolean
   // 运行参数
   requestTimeout: number
   historyLimit: number
@@ -266,7 +267,8 @@ const uploadSwitchSchema = Schema.intersect([
     Schema.object({
       uploadFiles: Schema.const(true).required(),
       maxCount: Schema.number().min(-1).default(-1).description('数量上限，0 不限'),
-      maxSizeMb: Schema.number().min(-1).default(-1).description('单文件大小上限 MB，0 不限')
+      maxSizeMb: Schema.number().min(-1).default(-1).description('单文件大小上限 MB，0 不限'),
+      uploadFilesForProactive: Schema.boolean().default(true).description('消息频率和定时触发是否上传文件')
     }),
     Schema.object({})
   ])
@@ -525,13 +527,20 @@ function toVariable(entry: VariableEntry): VariableBinding | null {
 /**
  * 上传消息文件配置（平铺开关，默认关闭：显式开启才上传）。数量与单文件大小
  * 0 与 -1 均为不限，大小仍与 Dify 各类型上限取较小值。
+ * 消息频率与定时触发的子开关默认开启，显式关闭才不上传；表单把等于默认值的开关存成空值，缺键与 null 都算开启。
  */
-export function resolveUploadConfig(config: Config): { enabled: boolean; maxCount: number; maxMb: number } {
-  if (config.uploadFiles !== true) return { enabled: false, maxCount: 0, maxMb: 0 }
+export function resolveUploadConfig(config: Config): {
+  enabled: boolean
+  maxCount: number
+  maxMb: number
+  proactiveEnabled: boolean
+} {
+  if (config.uploadFiles !== true) return { enabled: false, maxCount: 0, maxMb: 0, proactiveEnabled: true }
   return {
     enabled: true,
     maxCount: Number(config.maxCount) || 0,
-    maxMb: Number(config.maxSizeMb) || 0
+    maxMb: Number(config.maxSizeMb) || 0,
+    proactiveEnabled: config.uploadFilesForProactive !== false
   }
 }
 

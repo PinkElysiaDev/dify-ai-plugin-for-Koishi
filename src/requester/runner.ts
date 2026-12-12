@@ -170,12 +170,14 @@ export class RequestRunner {
    * 文件上传管线：消息触发取会话元素候选（含音视频文件），窗口类触发（合并/密度/定时）
    * 经 fireCtx.imageUrls 补齐相关消息的图片；同 URL 重复由上传入口去重；
    * 被丢弃图片在 query 的占位符上注明已丢弃，模型可感知缺图原因。
+   * 消息频率与定时触发是否上传由子开关决定，关闭时与总开关关闭一致。
    * 注意：workflow 的「文件型输入变量」（inputs 内嵌文件对象）不在本管线范围内，
    * 顶层 files 已覆盖视觉模型组合输入的主场景。
    */
   private async uploadTriggerFiles(fireCtx: FireContext, client: DifyClient, requestCtx: RequestContext) {
     const upload = resolveUploadConfig(this.config)
     if (!upload.enabled) return
+    if (!upload.proactiveEnabled && !isMessageTrigger(fireCtx.triggerType)) return
     const sessionCandidates = fireCtx.session ? extractFileCandidates(fireCtx.session) : []
     const urlCandidates = (fireCtx.imageUrls ?? []).map((url) => ({ source: url, type: 'image' as const }))
     const { files, dropped } = await uploadCandidates(
