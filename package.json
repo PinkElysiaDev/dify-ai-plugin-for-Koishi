@@ -3,7 +3,7 @@
   "description": "Invoke Dify apps (chatflow / workflow / completion) in Koishi with triggers and conversation bindings",
   "version": "0.1.23",
   "author": "PinkElysia",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/PinkElysiaDev/dify-ai-plugin-for-Koishi#readme",
   "repository": {
     "type": "git",
