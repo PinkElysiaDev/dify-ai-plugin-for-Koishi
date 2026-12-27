@@ -18,7 +18,6 @@ function eventEntry(session: Session, event: EventPayload): HistoryEntry {
     userId: session.userId ?? '',
     username: session.username || session.userId || '',
     content: '',
-    contentText: '',
     event,
     timestamp: session.timestamp ?? Date.now()
   }

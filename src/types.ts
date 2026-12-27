@@ -179,7 +179,7 @@ export interface FireContext {
   rule: DifyRule
   /** 发给 Dify 的 query：统一消息格式（消息触发为单行，窗口触发为逐行拼接） */
   queryText: string
-  /** content 变量的值：消息触发为剥离文本（剔除 @bot），窗口触发为精简行拼接 */
+  /** content 变量的值：消息触发为消息原貌（keyword-prefix 已剥掉开头触发词），窗口触发为精简行拼接 */
   contentText: string
   /** 本次触发相关消息的图片 URL（合并/密度/定时的池或缓冲条目合集）：供上传管线补齐非首条消息的图片 */
   imageUrls?: string[]

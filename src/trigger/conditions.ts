@@ -4,7 +4,7 @@ import { extractText, extractTextWithPlaceholders, IMAGE_HASH_LENGTH } from '../
 
 export interface ConditionMatched {
   type: MessageTriggerType
-  /** content 变量的剥离文本，保留 @ 与图片标签（query 由引擎按统一消息格式另行构造） */
+  /** content 变量的文本：消息原貌，保留 @ 与图片标签（query 由引擎按统一消息格式另行构造） */
   contentText: string
 }
 
@@ -25,7 +25,9 @@ function stripPrefixKeyword(verbatim: string, keyword: string): string | null {
   const prefix = NON_TEXT_PREFIX.exec(verbatim)?.[0] ?? ''
   const rest = verbatim.slice(prefix.length)
   if (!rest.startsWith(keyword)) return null
-  return (prefix + rest.slice(keyword.length)).trim()
+  // 前缀尾部与关键词之后的行内空白合成一个空格（各留一个会拼出两个空格），换行原样保留
+  const body = rest.slice(keyword.length).replace(/^[^\S\n]+/, '')
+  return body ? `${prefix.replace(/[^\S\n]+$/, '')} ${body}` : prefix.trimEnd()
 }
 
 /** 评估单个消息条件；返回 null 表示未命中（匹配基于纯文本，@ 元素不参与判定） */
@@ -34,8 +36,8 @@ export function evaluateCondition(
   session: Session
 ): ConditionMatched | null {
   const text = extractText(session)
-  // content 变量通道剔除 @bot（触发结构非消息内容）；query 通道的统一格式行仍保留
-  const verbatim = extractTextWithPlaceholders(session, { excludeBotAt: true })
+  // content 变量为消息原貌（含 @ 与图片标签），与 query 通道的统一格式行是同一份文本
+  const verbatim = extractTextWithPlaceholders(session)
   switch (condition.type) {
     case 'keyword-prefix': {
       const keyword = condition.keywords.find((k) => k && text.startsWith(k))

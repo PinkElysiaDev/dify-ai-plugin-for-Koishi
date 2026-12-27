@@ -51,11 +51,6 @@ export function annotateDroppedPlaceholders(text: string, droppedUrls: string[])
   return result
 }
 
-interface ExtractVerbatimOptions {
-  /** 跳过 @ 机器人自身的渲染（content 变量语义：@bot 是触发结构而非消息内容） */
-  excludeBotAt?: boolean
-}
-
 /** 图片元素判定（img 与 image 两种元素名，占位符渲染与 URL 提取共用） */
 function isImageElement(element: h): boolean {
   return element.type === 'img' || element.type === 'image'
@@ -78,20 +73,16 @@ function elementsOf(session: Session): h[] {
 
 /**
  * 消息原貌文本（satori 标签形态）：text 元素转义后按序拼接，@ 元素渲染为 <at id name/>，
- * img/image 元素渲染为 <img src/>（src 为 URL 摘要）——统一格式行（query/池/历史）用默认形态，
- * content 变量通道用 excludeBotAt 形态剔除 @bot。
+ * img/image 元素渲染为 <img src/>（src 为 URL 摘要）——统一格式行（query/池/历史）、
+ * 精简行与 content 变量共用同一份文本。
  */
-export function extractTextWithPlaceholders(
-  session: Session,
-  options: ExtractVerbatimOptions = {}
-): string {
+export function extractTextWithPlaceholders(session: Session): string {
   const parts: string[] = []
   for (const element of elementsOf(session)) {
     if (element.type === 'text') {
       const text = element.attrs?.['content'] ?? ''
       if (text) parts.push(h.escape(text))
     } else if (element.type === 'at') {
-      if (options.excludeBotAt && element.attrs?.['id'] === session.selfId) continue
       const id = element.attrs?.['id']
       const name = element.attrs?.['name']
       const attrText =

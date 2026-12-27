@@ -24,10 +24,8 @@ export interface HistoryEntry {
   userId: string
   username: string
   messageId?: string
-  /** 原貌（satori 标签形态，含 @bot 渲染与图片标签）：统一格式行（query/历史变量）用；event 条目为空串 */
+  /** 消息原貌（satori 标签形态，含 @ 与图片标签）：统一格式行与精简行共用；event 条目为空串 */
   content: string
-  /** 剔除 @bot 的原貌：content 变量与精简行用；event 条目为空串 */
-  contentText: string
   /** role='event' 时的结构化事件载荷（消息条目无此字段） */
   event?: EventPayload
   /** 图片元素 URL（按元素序，与 content 中 img 标签的 src 序一致）：窗口类触发的上传依据 */
@@ -103,13 +101,13 @@ export function formatHistoryEntries(entries: HistoryEntry[]): string {
   return entries.map(formatHistoryEntry).join('\n')
 }
 
-/** 精简行：只留 id 属性与剔除 @bot 的原貌内容，不带时间与作者——窗口触发的 content 变量用 */
+/** 精简行：只留 id 属性与消息原貌，不带时间与作者——窗口触发的 content 变量用 */
 export function formatHistoryBrief(entries: HistoryEntry[]): string {
   return entries
     .map((entry) => {
       if (entry.role === 'event') return formatEventEntry(entry)
       const id = entry.messageId ? ` ${attr('id', entry.messageId)}` : ''
-      return `<msg${id}>\n${entry.contentText}\n</msg>`
+      return `<msg${id}>\n${entry.content}\n</msg>`
     })
     .join('\n')
 }
@@ -145,7 +143,6 @@ export function buildHistoryEntry(session: Session, role: 'user' | 'assistant' =
         : session.username || session.userId,
     messageId: session.messageId,
     content,
-    contentText: extractTextWithPlaceholders(session, { excludeBotAt: true }),
     ...(imageUrls.length ? { imageUrls } : {}),
     timestamp: session.timestamp ?? Date.now(),
     quote: role === 'user' ? buildQuote(session) : undefined
