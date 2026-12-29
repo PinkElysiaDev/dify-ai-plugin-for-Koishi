@@ -3,7 +3,7 @@ import { AppConfigEntry, Config, resolveQuoteConfig, resolveUploadConfig } from 
 import { DifyRule, FireContext, isMessageTrigger } from '../types'
 import { MessageHistory } from '../history'
 import { createDifyClient, DifyClient } from '../api/client'
-import { extractFileCandidates, uploadCandidates } from './files'
+import { extractFileCandidates, extractQuotedFileCandidates, uploadCandidates } from './files'
 import {
   DifyApiError,
   DifyFilePayload,
@@ -96,6 +96,15 @@ interface RequestContext {
   uploadedFiles: DifyInputFileObject[]
 }
 
+/** 变量里的图片标签与 query 对应同一批上传文件：给 inputs 中所有字符串值注记被丢弃的图片（嵌套对象与数组递归） */
+function annotateDroppedInputs(inputs: Record<string, any>, dropped: string[]) {
+  for (const key of Object.keys(inputs)) {
+    const value = inputs[key]
+    if (typeof value === 'string') inputs[key] = annotateDroppedPlaceholders(value, dropped)
+    else if (value && typeof value === 'object') annotateDroppedInputs(value, dropped)
+  }
+}
+
 export class RequestRunner {
   constructor(
     private ctx: Context,
@@ -167,9 +176,9 @@ export class RequestRunner {
   }
 
   /**
-   * 文件上传管线：消息触发取会话元素候选（含音视频文件），窗口类触发（合并/密度/定时）
-   * 经 fireCtx.imageUrls 补齐相关消息的图片；同 URL 重复由上传入口去重；
-   * 被丢弃图片在 query 的占位符上注明已丢弃，模型可感知缺图原因。
+   * 文件上传管线：消息触发取会话元素候选（含音视频文件）与被引用消息的文件，
+   * 窗口类触发（合并/密度/定时）经 fireCtx.imageUrls 补齐相关消息的图片；同 URL 重复由上传入口去重；
+   * 被丢弃图片在 query 与变量的占位符上注明已丢弃，模型可感知缺图原因。
    * 消息频率与定时触发是否上传由子开关决定，关闭时与总开关关闭一致。
    * 注意：workflow 的「文件型输入变量」（inputs 内嵌文件对象）不在本管线范围内，
    * 顶层 files 已覆盖视觉模型组合输入的主场景。
@@ -178,18 +187,22 @@ export class RequestRunner {
     const upload = resolveUploadConfig(this.config)
     if (!upload.enabled) return
     if (!upload.proactiveEnabled && !isMessageTrigger(fireCtx.triggerType)) return
-    const sessionCandidates = fireCtx.session ? extractFileCandidates(fireCtx.session) : []
+    const session = fireCtx.session
+    // 被引用消息的文件排在触发消息自己的文件之后：数量上限先紧着用户自己发的
+    const sessionCandidates = session ? extractFileCandidates(session) : []
+    const quoteCandidates = session ? extractQuotedFileCandidates(session) : []
     const urlCandidates = (fireCtx.imageUrls ?? []).map((url) => ({ source: url, type: 'image' as const }))
     const { files, dropped } = await uploadCandidates(
       this.ctx,
       client,
-      [...sessionCandidates, ...urlCandidates],
+      [...sessionCandidates, ...quoteCandidates, ...urlCandidates],
       requestCtx.difyUser,
       { maxCount: upload.maxCount, maxSizeMb: upload.maxMb }
     )
     requestCtx.uploadedFiles = files
     if (dropped.length) {
       fireCtx.queryText = annotateDroppedPlaceholders(fireCtx.queryText, dropped)
+      annotateDroppedInputs(requestCtx.inputs, dropped)
     }
   }
 

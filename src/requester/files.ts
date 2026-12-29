@@ -1,11 +1,11 @@
-import { Context, Session } from 'koishi'
+import { Context, h, Session } from 'koishi'
 import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
 import { basename, extname } from 'path'
 import { fileURLToPath } from 'url'
 import { DifyClient } from '../api/client'
 import { DifyInputFileObject } from '../api/types'
-import { imageSourceOf } from '../utils/session-text'
+import { elementsOf, imageSourceOf } from '../utils/session-text'
 
 type DifyFileType = DifyInputFileObject['type']
 
@@ -101,10 +101,10 @@ export function mimeToFileType(mimeType?: string): DifyFileType {
   return 'custom'
 }
 
-/** 从消息元素中提取可上传的文件候选（图片/语音/视频/附件）；同源去重由上传入口统一处理 */
-export function extractFileCandidates(session: Session): FileCandidate[] {
+/** 从一组消息元素中提取可上传的文件候选（图片/语音/视频/附件） */
+function fileCandidatesOf(elements: h[]): FileCandidate[] {
   const candidates: FileCandidate[] = []
-  for (const element of session.elements ?? []) {
+  for (const element of elements) {
     const difyType = ELEMENT_TYPE[element.type]
     if (!difyType) continue
     const source = imageSourceOf(element)
@@ -112,6 +112,21 @@ export function extractFileCandidates(session: Session): FileCandidate[] {
     candidates.push({ source, type: difyType })
   }
   return candidates
+}
+
+/** 从消息元素中提取可上传的文件候选；同源去重由上传入口统一处理 */
+export function extractFileCandidates(session: Session): FileCandidate[] {
+  return fileCandidatesOf(session.elements ?? [])
+}
+
+/**
+ * 被引用消息的文件候选：来源与引用段文本一致（元素优先，没有元素按引用文本解析）。
+ * 不看作者——用户引用了就是想让模型看这条内容，bot 自己发的图被引用时同样上传。
+ */
+export function extractQuotedFileCandidates(session: Session): FileCandidate[] {
+  const quote = session.quote
+  if (!quote) return []
+  return fileCandidatesOf(elementsOf({ ...session, elements: quote.elements, content: quote.content } as Session))
 }
 
 /** percent 解码到字节流（decodeURIComponent 走 UTF-16 会破坏非 ASCII 的原始字节） */

@@ -62,7 +62,7 @@ export function imageSourceOf(element: h): unknown {
 }
 
 /** 会话消息元素：elements 为空时回退解析 content（各提取函数共用） */
-function elementsOf(session: Session): h[] {
+export function elementsOf(session: Session): h[] {
   if (session.elements?.length) return session.elements
   try {
     return h.parse(session.content ?? '')
