@@ -80,7 +80,44 @@ function guessExtension(mimeType: string): string {
 
 /** 源地址推不出文件名时的兜底名（按 mime 猜扩展名） */
 function fallbackFileName(mimeType: string): string {
-  return `file.${guessExtension(mimeType)}`
+  return `dify_file.${guessExtension(mimeType)}`
+}
+
+/** 文件头特征 → mime（响应头给不出类型时按内容判断）；offset 为特征所在字节位置 */
+const MAGIC_RULES: Array<{ offset: number; bytes: number[]; mime: string }> = [
+  { offset: 0, bytes: [0xff, 0xd8, 0xff], mime: 'image/jpeg' },
+  { offset: 0, bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], mime: 'image/png' },
+  { offset: 0, bytes: [0x47, 0x49, 0x46, 0x38], mime: 'image/gif' },
+  { offset: 0, bytes: [0x42, 0x4d], mime: 'image/bmp' },
+  { offset: 8, bytes: [0x57, 0x45, 0x42, 0x50], mime: 'image/webp' },
+  { offset: 0, bytes: [0x25, 0x50, 0x44, 0x46], mime: 'application/pdf' },
+  { offset: 0, bytes: [0x49, 0x44, 0x33], mime: 'audio/mpeg' },
+  { offset: 0, bytes: [0xff, 0xfb], mime: 'audio/mpeg' },
+  { offset: 0, bytes: [0xff, 0xf3], mime: 'audio/mpeg' },
+  { offset: 8, bytes: [0x57, 0x41, 0x56, 0x45], mime: 'audio/wav' },
+  { offset: 0, bytes: [0x4f, 0x67, 0x67, 0x53], mime: 'audio/ogg' },
+  { offset: 4, bytes: [0x66, 0x74, 0x79, 0x70], mime: 'video/mp4' },
+  { offset: 0, bytes: [0x1a, 0x45, 0xdf, 0xa3], mime: 'video/webm' }
+]
+
+/** 按文件头判断 mime，判断不出返回 undefined */
+function sniffMimeType(buffer: Buffer): string | undefined {
+  return MAGIC_RULES.find(({ offset, bytes }) =>
+    bytes.every((byte, index) => buffer[offset + index] === byte)
+  )?.mime
+}
+
+/** 响应头没给出有用信息：缺失，或只是通用二进制类型 */
+const isGenericType = (mimeType: string | undefined) => !mimeType || mimeType === 'application/octet-stream'
+
+/** 远程文件的文件名：地址路径最后一段带扩展名且与识别出的类型一致时沿用，否则用兜底名 */
+function remoteFileName(source: string, mimeType: string): string {
+  let urlName = ''
+  try {
+    urlName = decodeURIComponent(basename(new URL(source).pathname))
+  } catch {}
+  const extension = extname(urlName)
+  return extension && guessMime(extension) === mimeType ? urlName : fallbackFileName(mimeType)
 }
 
 /** mime → Dify 文件类型 */
@@ -167,18 +204,16 @@ async function readLocalFile(ctx: Context, source: string): Promise<FilePayload 
 
 async function fetchRemoteFile(ctx: Context, source: string): Promise<FilePayload | null> {
   try {
-    // 该重载直接返回 ArrayBuffer（非 2xx 由 cordis 默认 validateStatus 抛错进 catch）
-    const data = await ctx.http.get(source, {
+    // 取完整响应以读响应头（非 2xx 由 cordis 默认 validateStatus 抛错进 catch）
+    const response = await ctx.http('GET', source, {
       responseType: 'arraybuffer',
       timeout: REMOTE_FETCH_TIMEOUT_MS
     })
-    const buffer = Buffer.from(data)
-    let fileName = ''
-    try {
-      fileName = decodeURIComponent(basename(new URL(source).pathname))
-    } catch {}
-    const mimeType = guessMime(extname(fileName))
-    return { buffer, fileName: fileName || fallbackFileName(mimeType), mimeType }
+    const buffer = Buffer.from(response.data)
+    // 类型取响应的 content-type；响应头缺失或为通用类型时按文件头判断。QQ 等平台的图片地址没有扩展名，不能靠地址猜
+    const header = response.headers.get('content-type')?.split(';')[0].trim()
+    const mimeType = (isGenericType(header) ? sniffMimeType(buffer) : undefined) ?? header ?? 'application/octet-stream'
+    return { buffer, fileName: remoteFileName(source, mimeType), mimeType }
   } catch (error) {
     ctx.logger.warn('下载远程文件失败：%s (%s)', source, error)
     return null
